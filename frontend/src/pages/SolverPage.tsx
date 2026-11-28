@@ -33,6 +33,7 @@ import { isFaceletsSolved } from "../lib/cube/cubie";
 import { FACE_INDEX, validateFacelets } from "../lib/cube/facelets";
 import { moveLabel, parseMove } from "../lib/cube/moves";
 import { generateScramble, SCRAMBLE_PRESETS, type ScramblePresetId } from "../lib/cube/scramble";
+import { teachingForMove } from "../lib/cube/teaching";
 import type { Face, Move, MoveAmount, MoveFace, StickerColor } from "../lib/cube/types";
 import { formatDuration, formatSeconds } from "../lib/format";
 import { useTheme } from "../lib/theme";
@@ -40,7 +41,7 @@ import { KEYBOARD_SHORTCUTS } from "../data/shortcuts";
 import { useApiHealth } from "../hooks/useApiHealth";
 import { useCubeWorkspace } from "../workspace/CubeWorkspace";
 import { Celebration } from "../components/Celebration";
-import { CubeCanvas, FACE_NAMES, type ViewCommand } from "../components/CubeCanvas";
+import { CubeCanvas, type ViewCommand } from "../components/CubeCanvas";
 import { EditorPanel } from "../components/EditorPanel";
 import { FaceControls } from "../components/FaceControls";
 import { HistoryCard } from "../components/HistoryCard";
@@ -339,6 +340,9 @@ export default function SolverPage() {
   }, [actions, scannerOpen, shortcutsOpen, state.solution]);
 
   const solved = state.solved && !busy;
+  const teaching = state.animation
+    ? teachingForMove(state.animation.cubeBefore, state.animation.move)
+    : null;
   const statusLabel = solving
     ? "Solving"
     : scrambling
@@ -541,11 +545,46 @@ export default function SolverPage() {
                       </div>
                     </div>
 
-                    {state.animation && busy ? (
-                      <div className="stage-move" aria-hidden="true">
-                        <span>{FACE_NAMES[state.animation.move.face]} turn</span>
-                        <strong>{moveLabel(state.animation.move)}</strong>
-                      </div>
+                    {teaching && state.animation && state.animation.duration >= 250 ? (
+                      <>
+                        <div className="stage-guide" aria-hidden="true">
+                          <div className="stage-guide__face">
+                            <span
+                              className="stage-guide__chip"
+                              style={{ background: teaching.referenceColorHex }}
+                            />
+                            <div>
+                              <span className="stage-guide__eyebrow">Face toward you</span>
+                              <strong>
+                                {teaching.referenceColorName} · {teaching.referenceFaceName}
+                              </strong>
+                            </div>
+                          </div>
+                          <div className="stage-guide__turn">
+                            <span className="stage-guide__arrow">{teaching.arrow}</span>
+                            <div>
+                              <span className="stage-guide__eyebrow">Now turn</span>
+                              <strong>
+                                {teaching.layerName} {teaching.direction}
+                              </strong>
+                            </div>
+                            {state.solution ? (
+                              <span className="stage-guide__count">
+                                {state.solution.index} done
+                              </span>
+                            ) : null}
+                            <span
+                              className="stage-guide__notation"
+                              style={{ borderColor: teaching.moveColorHex }}
+                            >
+                              {moveLabel(state.animation.move)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="sr-only" role="status">
+                          {teaching.instruction}
+                        </div>
+                      </>
                     ) : null}
 
                     <div className="cube-stage__bottom">

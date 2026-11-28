@@ -148,10 +148,14 @@ by side. Once a solution passes the server's replay check, playback starts
 automatically so the cube visibly turns through the solution; Play/Pause, step
 and restart controls remain available in the right-hand panel.
 
-Educational turns first ease the camera toward the face or slice that will
-move, highlight that layer and name the turn on the stage, then animate the
-layer itself. Scrambles stay fast and skip this focus phase; reduced motion
-skips both camera travel and the layer animation.
+Educational turns keep the same fixed three-quarter frame as the reference
+animation: the cube is not orbited to each moving face. A small whole-cube rock
+orients the turn, the guide holds for a beat beside the cube, and the target
+layer then sweeps through most of the move. The stage guide names the current
+centre colour, layer and direction (`Green · Front`, `↻ R`, `3 done`), and the
+notation chips brighten in their face colours. Scrambles stay fast and skip
+this phase; reduced motion skips camera travel, the rock and the guide hold,
+but keeps the layer sweep so the turn remains visible.
 
 The screens were redesigned with the Anthropic `frontend-design` skill and
 retain the accessibility, layout, motion, typography, colour and copy baseline

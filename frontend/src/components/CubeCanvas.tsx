@@ -3,7 +3,9 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { ContactShadows, OrbitControls, RoundedBox } from "@react-three/drei";
 import * as THREE from "three";
 import { MOVE_DEFINITIONS, signedQuarterTurns } from "../lib/cube/moves";
+import { playbackTiming } from "../lib/cube/motion";
 import { normalVector } from "../lib/cube/math";
+import { TEACHING_VIEW, type TeachingView } from "../lib/cube/teaching";
 import { prefersReducedMotion } from "../lib/motion";
 import { FACE_COLORS } from "../lib/cube/types";
 import type {
@@ -11,7 +13,6 @@ import type {
   Cubie,
   Mat3,
   Move,
-  MoveFace,
   NormalKey,
 } from "../lib/cube/types";
 import { cn } from "./ui";
@@ -22,41 +23,8 @@ const STICKER_SIZE = 0.76;
 const STICKER_OFFSET = BODY_SIZE / 2 + 0.006;
 const FOCUS_OUTLINE = STICKER_SIZE + 0.075;
 const FOCUS_LIFT = 0.004;
-
-/** Human-readable face names used by the stage cue and camera focus. */
-export const FACE_NAMES: Record<MoveFace, string> = {
-  U: "upper",
-  D: "lower",
-  L: "left",
-  R: "right",
-  F: "front",
-  B: "back",
-  M: "middle",
-  E: "equator",
-  S: "standing",
-  x: "whole cube",
-  y: "whole cube",
-  z: "whole cube",
-};
-
-/**
- * Spherical views used before a turn. A slight oblique angle keeps the cube
- * legible while bringing the moving face, slice or axis into clear view.
- */
-const FOCUS_VIEWS: Partial<Record<MoveFace, { theta: number; phi: number }>> = {
-  U: { theta: 0.42, phi: 0.46 },
-  D: { theta: 0.42, phi: Math.PI - 0.46 },
-  R: { theta: Math.PI / 2, phi: 1.08 },
-  L: { theta: -Math.PI / 2, phi: 1.08 },
-  F: { theta: 0, phi: 1.08 },
-  B: { theta: Math.PI, phi: 1.08 },
-  M: { theta: Math.PI / 2.6, phi: 1.04 },
-  E: { theta: 0.42, phi: 0.58 },
-  S: { theta: 0.28, phi: 1.04 },
-  x: { theta: Math.PI / 2, phi: 1.04 },
-  y: { theta: 0.42, phi: 0.58 },
-  z: { theta: 0.28, phi: 1.04 },
-};
+/** Degrees of whole-cube rock before a layer turns, in radians. */
+const ORIENT_TILT = 0.055;
 
 const NORMAL_KEYS: readonly NormalKey[] = ["+x", "-x", "+y", "-y", "+z", "-z"];
 
@@ -216,7 +184,13 @@ function StageScale({ children }: { children: ReactNode }) {
 }
 
 const CAMERA_TARGET = new THREE.Vector3(0, 0.05, 0);
-const CAMERA_HOME = new THREE.Vector3(4.9, 4.25, 6.7);
+const CAMERA_RADIUS = 7.9;
+const CAMERA_HOME = new THREE.Vector3()
+  .setFromSpherical(
+    new THREE.Spherical(CAMERA_RADIUS, TEACHING_VIEW.phi, TEACHING_VIEW.theta),
+  )
+  .add(CAMERA_TARGET);
+const CAMERA_POSITION = CAMERA_HOME.toArray() as [number, number, number];
 const MIN_DISTANCE = 5.4;
 const MAX_DISTANCE = 12.5;
 
@@ -257,21 +231,21 @@ function CameraRig({
   autoRotate,
   resetSignal,
   viewCommand,
-  focusFace,
+  focusView,
   focusToken,
   focusDuration,
 }: {
   autoRotate: boolean;
   resetSignal: number;
   viewCommand?: ViewCommand | null;
-  focusFace?: MoveFace | null;
+  focusView?: TeachingView | null;
   focusToken?: string | null;
   focusDuration: number;
 }) {
   const camera = useThree((state) => state.camera);
   const controls = useThree((state) => state.controls) as unknown as ControlsLike | null;
   const focusRef = useRef<CameraFocus | null>(null);
-  const focusActive = Boolean(focusFace && focusToken && focusDuration > 0);
+  const focusActive = Boolean(focusView && focusToken && focusDuration > 0);
 
   useEffect(() => {
     camera.position.copy(CAMERA_HOME);
@@ -286,7 +260,7 @@ function CameraRig({
   }, [camera, controls, viewCommand, focusActive]);
 
   useEffect(() => {
-    const view = focusFace ? FOCUS_VIEWS[focusFace] : null;
+    const view = focusView;
     if (!focusActive || !focusToken || !view) {
       focusRef.current = null;
       if (controls) controls.enabled = true;
@@ -296,23 +270,33 @@ function CameraRig({
     const spherical = new THREE.Spherical().setFromVector3(
       camera.position.clone().sub(CAMERA_TARGET),
     );
+    const toTheta = shortestAngle(spherical.theta, view.theta);
+    const alreadyFramed =
+      Math.abs(toTheta - spherical.theta) < 0.02 &&
+      Math.abs(spherical.phi - view.phi) < 0.02 &&
+      Math.abs(spherical.radius - CAMERA_RADIUS) < 0.25;
+    if (alreadyFramed) {
+      focusRef.current = null;
+      if (controls) controls.enabled = true;
+      return;
+    }
     focusRef.current = {
       token: focusToken,
       duration: focusDuration,
       startedAt: performance.now(),
       fromTheta: spherical.theta,
-      toTheta: shortestAngle(spherical.theta, view.theta),
+      toTheta,
       fromPhi: spherical.phi,
       toPhi: view.phi,
       fromRadius: spherical.radius,
-      toRadius: THREE.MathUtils.clamp(spherical.radius, 6.2, 10.5),
+      toRadius: CAMERA_RADIUS,
     };
     if (controls) controls.enabled = false;
 
     return () => {
       if (controls) controls.enabled = true;
     };
-  }, [camera, controls, focusActive, focusFace, focusToken, focusDuration]);
+  }, [camera, controls, focusActive, focusView, focusToken, focusDuration]);
 
   useFrame(() => {
     const focus = focusRef.current;
@@ -369,16 +353,21 @@ function CubeScene({
   light: boolean;
 }) {
   const movingRef = useRef<THREE.Group>(null);
+  const stageRef = useRef<THREE.Group>(null);
   const startRef = useRef(0);
   const finishedRef = useRef<string | null>(null);
   const endRef = useRef(onAnimationEnd);
   const reducedMotion = prefersReducedMotion();
-  const focusDuration =
-    animation && !reducedMotion && animation.duration >= 200
-      ? Math.min(220, Math.round(animation.duration * 0.38))
-      : 0;
-  const totalDuration = reducedMotion ? 1 : (animation?.duration ?? 0);
-  const turnDuration = Math.max(1, totalDuration - focusDuration);
+  // Educational moves stay in the same three-quarter frame: a small whole-cube
+  // rock orients the layer, the guide holds for a beat, then the layer sweeps.
+  // Reduced motion drops the rock and hold but keeps the sweep legible.
+  // Scramble moves are intentionally too short to trigger these phases.
+  const timing = playbackTiming(animation?.duration ?? 0, reducedMotion);
+  const totalDuration = timing.totalDuration;
+  const focusDuration = timing.orient;
+  const turnStart = timing.turnStart;
+  const turnDuration = timing.turnDuration;
+  const focusView = animation ? TEACHING_VIEW : null;
 
   useEffect(() => {
     endRef.current = onAnimationEnd;
@@ -388,6 +377,7 @@ function CubeScene({
     startRef.current = performance.now();
     finishedRef.current = null;
     if (movingRef.current) movingRef.current.rotation.set(0, 0, 0);
+    if (stageRef.current) stageRef.current.rotation.set(0, 0, 0);
   }, [animation?.id]);
 
   // Animation frames pause in background/occluded tabs. Commit the turn on a
@@ -429,8 +419,26 @@ function CubeScene({
   useFrame(() => {
     if (!animation || !definition || !movingRef.current) return;
     const elapsed = performance.now() - startRef.current;
-    const raw = Math.min(1, Math.max(0, (elapsed - focusDuration) / turnDuration));
-    const eased = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+    const turnRaw = Math.min(1, Math.max(0, (elapsed - turnStart) / turnDuration));
+    const eased =
+      turnRaw < 0.5
+        ? 4 * turnRaw * turnRaw * turnRaw
+        : 1 - Math.pow(-2 * turnRaw + 2, 3) / 2;
+
+    if (timing.orient > 0 && stageRef.current) {
+      const orientEase = easeOutCubic(
+        Math.min(1, Math.max(0, elapsed / timing.orient)),
+      );
+      const tiltEnvelope = elapsed < turnStart ? orientEase : 1 - easeOutCubic(turnRaw);
+      const tilt =
+        (Math.sign(signedQuarterTurns(animation.move)) || 1) * ORIENT_TILT * tiltEnvelope;
+      const stageRotation = stageRef.current.rotation;
+      stageRotation.set(0, 0, 0);
+      if (definition.axis === 0) stageRotation.x = tilt;
+      else if (definition.axis === 1) stageRotation.y = tilt;
+      else stageRotation.z = tilt;
+    }
+
     const angle = (signedQuarterTurns(animation.move) * Math.PI * eased) / 2;
     const rotation = movingRef.current.rotation;
     rotation.set(0, 0, 0);
@@ -450,7 +458,7 @@ function CubeScene({
         autoRotate={autoRotate}
         resetSignal={resetSignal}
         viewCommand={viewCommand}
-        focusFace={animation?.move.face ?? null}
+        focusView={focusView}
         focusToken={animation?.id ?? null}
         focusDuration={focusDuration}
       />
@@ -481,7 +489,7 @@ function CubeScene({
       />
 
       <StageScale>
-        <group position={[0, 0, 0]}>
+        <group ref={stageRef} position={[0, 0, 0]}>
           {staticCubies.map((cubie) => (
             <CubieMesh key={cubie.id} cubie={cubie} light={light} />
           ))}
@@ -545,7 +553,7 @@ export function CubeCanvas({
   useEffect(() => {
     if (!animation) return;
     const token = animation.id;
-    const duration = prefersReducedMotion() ? 1 : animation.duration;
+    const duration = playbackTiming(animation.duration, prefersReducedMotion()).totalDuration;
     const handle = window.setTimeout(() => endRef.current(token), duration + 80);
     return () => window.clearTimeout(handle);
   }, [animation?.id, animation?.duration]);
@@ -558,7 +566,7 @@ export function CubeCanvas({
     >
       <Canvas
         dpr={[1, 2]}
-        camera={{ position: [4.9, 4.25, 6.7], fov: 32, near: 0.1, far: 100 }}
+        camera={{ position: CAMERA_POSITION, fov: 32, near: 0.1, far: 100 }}
         gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
         onCreated={({ gl }) => {
           gl.toneMappingExposure = light ? 1 : 1.08;

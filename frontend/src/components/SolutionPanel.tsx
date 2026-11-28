@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import {
   BadgeCheck,
   ChevronLeft,
@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { moveLabel } from "../lib/cube/moves";
+import { moveColorHex, moveInkHex } from "../lib/cube/teaching";
 import { formatDuration, formatSeconds } from "../lib/format";
 import { scrollBehavior } from "../lib/motion";
 import { useCubeWorkspace } from "../workspace/CubeWorkspace";
@@ -31,16 +32,35 @@ export function SolutionPanel({
   const { state, actions, busy, currentSolutionMove } = useCubeWorkspace();
   const solution = state.solution;
   const currentRef = useRef<HTMLSpanElement | null>(null);
+  const timelineRef = useRef<HTMLDivElement | null>(null);
 
   const index = solution?.index ?? 0;
   const total = solution?.moves.length ?? 0;
 
   useEffect(() => {
-    if (!solution) return;
-    currentRef.current?.scrollIntoView({
+    const timeline = timelineRef.current;
+    const current = currentRef.current;
+    if (!solution || !timeline || !current) return;
+
+    // Keep the active chip visible inside the timeline only. scrollIntoView
+    // would also scroll the document, pulling the page away from the cube on
+    // every move of a verified playback.
+    const timelineRect = timeline.getBoundingClientRect();
+    const currentRect = current.getBoundingClientRect();
+    const top =
+      timeline.scrollTop +
+      currentRect.top -
+      timelineRect.top -
+      (timeline.clientHeight - currentRect.height) / 2;
+    const left =
+      timeline.scrollLeft +
+      currentRect.left -
+      timelineRect.left -
+      (timeline.clientWidth - currentRect.width) / 2;
+    timeline.scrollTo({
+      top: Math.max(0, top),
+      left: Math.max(0, left),
       behavior: scrollBehavior(),
-      block: "nearest",
-      inline: "center",
     });
   }, [solution, index]);
 
@@ -222,7 +242,10 @@ export function SolutionPanel({
           {total === 0 ? (
             <p className="py-2 text-xs text-muted">The cube was already solved; no moves were needed.</p>
           ) : (
-            <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto scroll-thin py-1">
+            <div
+              ref={timelineRef}
+              className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto scroll-thin py-1"
+            >
               {solution.moves.map((move, moveIndex) => {
                 const done = moveIndex < index || completed;
                 const current = !completed && moveIndex === index;
@@ -236,6 +259,12 @@ export function SolutionPanel({
                       current && "move-pill--current",
                       !done && !current && "move-pill--upcoming",
                     )}
+                    style={
+                      {
+                        "--move-color": moveColorHex(move.face),
+                        "--move-ink": moveInkHex(move.face),
+                      } as CSSProperties
+                    }
                     title={`Move ${moveIndex + 1}: ${moveLabel(move)}`}
                   >
                     <span className="mr-1 text-[0.55rem] opacity-50">{moveIndex + 1}</span>

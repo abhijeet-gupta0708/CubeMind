@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { applyMove, invertMove, moveLabel } from "../lib/cube/moves";
+import { MOVE_DURATION, type MoveSource } from "../lib/cube/motion";
 import {
   createSolvedCube,
   cubeToFacelets,
@@ -16,13 +17,7 @@ import {
 } from "../lib/cube/cubie";
 import type { CubeState, Move, MoveAmount, MoveFace, StickerColor } from "../lib/cube/types";
 
-export type MoveSource =
-  | "user"
-  | "solution"
-  | "solution-back"
-  | "scramble"
-  | "undo"
-  | "redo";
+export type { MoveSource } from "../lib/cube/motion";
 
 export interface QueuedMove {
   id: string;
@@ -121,17 +116,6 @@ function initialState(): WorkspaceState {
   };
 }
 
-// Educational turns include a short camera-focus phase before the layer moves.
-// Scrambles stay quick because they are not meant to be followed move by move.
-const DURATION: Record<MoveSource, number> = {
-  user: 340,
-  solution: 420,
-  "solution-back": 340,
-  scramble: 82,
-  undo: 300,
-  redo: 300,
-};
-
 function beginNext(state: WorkspaceState): WorkspaceState {
   if (state.animation || state.queue.length === 0) return state;
   const [next, ...rest] = state.queue;
@@ -164,7 +148,7 @@ function enqueue(
     id: `move-${state.sequence + 1}`,
     move,
     source,
-    duration: DURATION[source],
+    duration: MOVE_DURATION[source],
     ...extra,
   };
   let next: WorkspaceState = {
@@ -417,7 +401,7 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
           id: `move-${next.sequence + 1}`,
           move,
           source: "scramble",
-          duration: DURATION.scramble,
+          duration: MOVE_DURATION.scramble,
         };
         next = {
           ...next,
